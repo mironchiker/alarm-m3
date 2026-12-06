@@ -3,11 +3,14 @@ package com.example.alarmm3
 import android.Manifest
 import android.app.Activity
 import android.app.TimePickerDialog
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings as SystemSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -43,7 +46,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLog.install(this)
-        setContent { AlarmTheme { AlarmScreen() } }
+        setContent { AlarmApp() }
     }
 }
 
@@ -75,27 +78,144 @@ private fun shiftTime(a: Alarm, minutes: Int): Alarm {
     return a.copy(hour = total / 60, minute = total % 60)
 }
 
-@Composable
-fun AlarmTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val scheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
+fun canDrawOverlays(ctx: Context): Boolean = SystemSettings.canDrawOverlays(ctx)
+
+/** Открывает экран выдачи разрешения «Поверх других приложений» для этого приложения. */
+fun openOverlaySettings(ctx: Context) {
+    val uri = Uri.parse("package:${ctx.packageName}")
+    try {
+        ctx.startActivity(
+            Intent(SystemSettings.ACTION_MANAGE_OVERLAY_PERMISSION, uri)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (e: ActivityNotFoundException) {
+        ctx.startActivity(
+            Intent(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+}
+
+fun startRinging(ctx: Context, id: Int, label: String) {
+    ContextCompat.startForegroundService(
+        ctx,
+        Intent(ctx, AlarmService::class.java)
+            .putExtra(AlarmService.EXTRA_ID, id)
+            .putExtra(AlarmService.EXTRA_LABEL, label)
+    )
+}
+
+fun deleteAllAlarms(ctx: Context) {
+    AlarmStore.load(ctx).forEach { AlarmScheduler.cancel(ctx, it) }
+    AlarmStore.save(ctx, emptyList())
+}
+
+@Composable
+fun AlarmTheme(settings: AppSettings, content: @Composable () -> Unit) {
+    val dark = when (settings.darkMode) {
+        "light" -> false
+        "dark" -> true
+        else -> isSystemInDarkTheme()
+    }
+    val context = LocalContext.current
+    MaterialTheme(colorScheme = Themes.scheme(context, settings.themeId, dark), content = content)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AlarmScreen() {
+fun AlarmApp() {
+    val ctx = LocalContext.current
+    var settings by remember { mutableStateOf(AppSettingsStore.load(ctx)) }
+    var overlayOk by remember { mutableStateOf(canDrawOverlays(ctx)) }
+    var onSettings by remember { mutableStateOf(false) }
+    var showSound by remember { mutableStateOf(false) }
+    var showOverlayDialog by remember { mutableStateOf(false) }
+
+    fun changeSettings(new: AppSettings) {
+        settings = new
+        AppSettingsStore.save(ctx, new)
+    }
+
+    // Проверяем разрешение при каждом возврате в приложение
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) overlayOk = canDrawOverlays(ctx)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) {
+        if (!overlayOk) showOverlayDialog = true
+    }
+
+    AlarmTheme(settings) {
+        if (onSettings) {
+            SettingsScreen(
+                settings = settings,
+                overlayOk = overlayOk,
+                onChange = { changeSettings(it) },
+                onBack = { onSettings = false },
+                onOpenOverlay = { openOverlaySettings(ctx) },
+                onOpenSound = { showSound = true },
+                onTestRing = { startRinging(ctx, 0, "Тест") },
+                onResetSettings = { changeSettings(AppSettings(devUnlocked = true)) },
+                onDeleteAlarms = { deleteAllAlarms(ctx) }
+            )
+        } else {
+            AlarmScreen(
+                settings = settings,
+                overlayOk = overlayOk,
+                onOpenSettings = { onSettings = true },
+                onOpenSound = { showSound = true },
+                onOpenOverlay = { openOverlaySettings(ctx) }
+            )
+        }
+
+        if (showSound) {
+            SoundSettingsSheet(
+                initial = settings,
+                onChange = { changeSettings(it) },
+                onDismiss = { showSound = false }
+            )
+        }
+
+        if (showOverlayDialog) {
+            AlertDialog(
+                onDismissRequest = { showOverlayDialog = false },
+                title = { Text("Показывать будильник поверх всего") },
+                text = {
+                    Text(
+                        "Разрешите показ поверх других приложений, чтобы будильник появлялся " +
+                            "даже на заблокированном экране и во время работы в других приложениях."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showOverlayDialog = false
+                        openOverlaySettings(ctx)
+                    }) { Text("Разрешить") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showOverlayDialog = false }) { Text("Позже") }
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun AlarmScreen(
+    settings: AppSettings,
+    overlayOk: Boolean,
+    onOpenSettings: () -> Unit,
+    onOpenSound: () -> Unit,
+    onOpenOverlay: () -> Unit
+) {
     val ctx = LocalContext.current
     var alarms by remember { mutableStateOf(sortedAlarms(AlarmStore.load(ctx))) }
     var editing by remember { mutableStateOf<Alarm?>(null) }
-    var showSound by remember { mutableStateOf(false) }
-    var settings by remember { mutableStateOf(AppSettingsStore.load(ctx)) }
     var crash by remember { mutableStateOf(CrashLog.takeLast(ctx)) }
 
     // При возврате в приложение перечитываем список (одноразовые таймеры могли выключиться)
@@ -146,14 +266,7 @@ fun AlarmScreen() {
         )
     }
 
-    fun testRing(a: Alarm) = safe {
-        ContextCompat.startForegroundService(
-            ctx,
-            Intent(ctx, AlarmService::class.java)
-                .putExtra(AlarmService.EXTRA_ID, a.id)
-                .putExtra(AlarmService.EXTRA_LABEL, a.label)
-        )
-    }
+    fun testRing(a: Alarm) = safe { startRinging(ctx, a.id, a.label) }
 
     val notifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -167,14 +280,18 @@ fun AlarmScreen() {
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeTopAppBar(
-                title = { Text("Будильник", fontWeight = FontWeight.SemiBold) },
-                actions = {
-                    TextButton(onClick = { showSound = true }) { Text("Звук") }
-                    TextButton(onClick = { safe { AlarmPlayer.preview(ctx, settings) } }) { Text("Тест") }
-                },
-                scrollBehavior = scrollBehavior
-            )
+            Column {
+                if (!overlayOk) OverlayBanner(onClick = onOpenOverlay)
+                LargeTopAppBar(
+                    title = { Text("Будильник", fontWeight = FontWeight.SemiBold) },
+                    actions = {
+                        TextButton(onClick = onOpenSound) { Text("Звук") }
+                        TextButton(onClick = { safe { AlarmPlayer.preview(ctx, settings) } }) { Text("Тест") }
+                        TextButton(onClick = onOpenSettings) { Text("Настройки") }
+                    },
+                    scrollBehavior = scrollBehavior
+                )
+            }
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
@@ -252,17 +369,6 @@ fun AlarmScreen() {
         )
     }
 
-    if (showSound) {
-        SoundSettingsSheet(
-            initial = settings,
-            onChange = {
-                settings = it
-                AppSettingsStore.save(ctx, it)
-            },
-            onDismiss = { showSound = false }
-        )
-    }
-
     crash?.let { text ->
         val clipboard = LocalClipboardManager.current
         AlertDialog(
@@ -280,6 +386,27 @@ fun AlarmScreen() {
                 TextButton(onClick = { crash = null }) { Text("Закрыть") }
             }
         )
+    }
+}
+
+/** Красная полоса сверху: открывает настройки разрешения «Поверх других приложений». */
+@Composable
+fun OverlayBanner(onClick: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.error,
+        contentColor = MaterialTheme.colorScheme.onError,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(
+                "Будильник не сможет показываться поверх других приложений",
+                style = MaterialTheme.typography.titleSmall
+            )
+            Text(
+                "Нажмите, чтобы выдать разрешение «Поверх других приложений»",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
     }
 }
 
