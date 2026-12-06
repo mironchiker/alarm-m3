@@ -13,7 +13,9 @@ data class Alarm(
     val hour: Int,
     val minute: Int,
     val label: String = "Будильник",
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    /** Calendar.DAY_OF_WEEK: 1 = Вс … 7 = Сб. Пустой набор = каждый день. */
+    val days: Set<Int> = emptySet()
 )
 
 object AlarmStore {
@@ -26,12 +28,16 @@ object AlarmStore {
         val arr = JSONArray(raw)
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
+            val daysArr = o.optJSONArray("days")
+            val days = if (daysArr == null) emptySet()
+                else (0 until daysArr.length()).map { daysArr.getInt(it) }.toSet()
             Alarm(
                 id = o.getInt("id"),
                 hour = o.getInt("hour"),
                 minute = o.getInt("minute"),
-                label = o.getString("label"),
-                enabled = o.getBoolean("enabled")
+                label = o.optString("label", "Будильник"),
+                enabled = o.optBoolean("enabled", true),
+                days = days
             )
         }
     }
@@ -46,6 +52,7 @@ object AlarmStore {
                     .put("minute", a.minute)
                     .put("label", a.label)
                     .put("enabled", a.enabled)
+                    .put("days", JSONArray(a.days.toList()))
             )
         }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -68,7 +75,7 @@ object AlarmScheduler {
 
     fun schedule(ctx: Context, a: Alarm) {
         alarmManager(ctx).setAlarmClock(
-            AlarmManager.AlarmClockInfo(nextTrigger(a.hour, a.minute), showIntent(ctx, a.id)),
+            AlarmManager.AlarmClockInfo(nextTrigger(a.hour, a.minute, a.days), showIntent(ctx, a.id)),
             firePendingIntent(ctx, a)
         )
     }
@@ -104,15 +111,23 @@ object AlarmScheduler {
         )
     }
 
-    /** Ближайшее время: сегодня, если ещё не прошло, иначе завтра. */
-    fun nextTrigger(hour: Int, minute: Int): Long {
-        val cal = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
+    /** Ближайший подходящий момент: сегодня, если ещё впереди, иначе следующий подходящий день. */
+    fun nextTrigger(hour: Int, minute: Int, days: Set<Int>): Long {
+        val now = System.currentTimeMillis()
+        for (i in 0..7) {
+            val cal = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, i)
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, minute)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            if (cal.timeInMillis > now &&
+                (days.isEmpty() || cal.get(Calendar.DAY_OF_WEEK) in days)
+            ) {
+                return cal.timeInMillis
+            }
         }
-        return cal.timeInMillis
+        return now + 60_000L
     }
 }
