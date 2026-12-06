@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 import java.util.Calendar
 import java.util.Locale
 
-/** Полноэкранный экран звонка: показывается поверх блокировки и других приложений. */
+/** Экран звонка: показывается поверх блокировки и других приложений. */
 class AlarmRingActivity : ComponentActivity() {
 
     private var alarmId = -1
@@ -36,11 +36,10 @@ class AlarmRingActivity : ComponentActivity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        alarmId = intent.getIntExtra(AlarmService.EXTRA_ID, -1)
-        label = intent.getStringExtra(AlarmService.EXTRA_LABEL) ?: label
+        readIntent(intent)
 
         setContent {
-            AlarmTheme {
+            AlarmTheme(AppSettingsStore.load(this)) {
                 RingScreen(
                     label = label,
                     onSnooze = { minutes -> send(AlarmService.ACTION_SNOOZE, minutes) },
@@ -48,6 +47,18 @@ class AlarmRingActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /** Если экран уже открыт (singleTask), новый будильник обновит название. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readIntent(intent)
+        setIntent(intent)
+    }
+
+    private fun readIntent(i: Intent) {
+        alarmId = i.getIntExtra(AlarmService.EXTRA_ID, -1)
+        label = i.getStringExtra(AlarmService.EXTRA_LABEL) ?: "Будильник"
     }
 
     private fun send(action: String, minutes: Int) {
