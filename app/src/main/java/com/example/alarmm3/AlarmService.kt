@@ -13,12 +13,15 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings as SystemSettings
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 
 /**
  * Foreground-сервис: держит звонок живым, даже если приложение закрыто.
- * Если экран заблокирован или выключен — полноэкранный экран поверх всего.
- * Если телефоном пользуются — только уведомление (heads-up), со звуком.
+ *  - Разрешение «поверх других приложений» + режим «Всегда поверх»: экран звонка открывается сразу поверх всего.
+ *  - Экран заблокирован или выключен: полноэкранное уведомление.
+ *  - Иначе: только уведомление (heads-up) со звуком.
  */
 class AlarmService : Service() {
 
@@ -42,32 +45,52 @@ class AlarmService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val id = intent?.getIntExtra(EXTRA_ID, -1) ?: -1
         val lbl = intent?.getStringExtra(EXTRA_LABEL) ?: label
+        val s = AppSettingsStore.load(this)
         when (intent?.action) {
             ACTION_STOP -> stopRinging()
             ACTION_SNOOZE -> {
-                val minutes = intent.getIntExtra(EXTRA_MINUTES, 5)
+                val minutes = intent.getIntExtra(EXTRA_MINUTES, s.snoozeMin)
                 AlarmScheduler.snooze(this, id, lbl, minutes)
                 stopRinging()
             }
             else -> {
                 alarmId = id
                 label = lbl
-                val fullScreen = isLockedOrScreenOff()
-                startAsForeground(buildNotification(fullScreen))
-                AlarmPlayer.start(this, AppSettingsStore.load(this))
+                val overlayOk = SystemSettings.canDrawOverlays(this)
+                val locked = isLockedOrScreenOff()
+                val showScreen = overlayOk && s.alwaysOverlay
+
+                startAsForeground(buildNotification(fullScreen = showScreen || locked, snoozeMin = s.snoozeMin))
+                if (showScreen) startActivity(ringIntent())
+                AlarmPlayer.start(this, s)
+
                 handler.removeCallbacks(autoStop)
-                handler.postDelayed(autoStop, AUTO_STOP_MS)
+                handler.postDelayed(autoStop, s.autoStopMin * 60_000L)
+
+                if (s.testMode) {
+                    Toast.makeText(
+                        this,
+                        "TEST: поверх=$overlayOk, экран заблокирован=$locked, режим=${if (s.alwaysOverlay) "всегда поверх" else "только уведомление"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         }
         return START_NOT_STICKY
     }
 
-    /** true, если экран выключен или заблокирован: тогда показываем полный экран. */
+    /** true, если экран выключен или заблокирован. */
     private fun isLockedOrScreenOff(): Boolean {
         val pm = getSystemService(PowerManager::class.java)
         val km = getSystemService(KeyguardManager::class.java)
         return !pm.isInteractive || km.isKeyguardLocked
     }
+
+    private fun ringIntent(): Intent =
+        Intent(this, AlarmRingActivity::class.java)
+            .putExtra(EXTRA_ID, alarmId)
+            .putExtra(EXTRA_LABEL, label)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     private fun stopRinging() {
         handler.removeCallbacks(autoStop)
@@ -84,13 +107,9 @@ class AlarmService : Service() {
         }
     }
 
-    private fun buildNotification(fullScreen: Boolean): Notification {
+    private fun buildNotification(fullScreen: Boolean, snoozeMin: Int): Notification {
         val openScreen = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, AlarmRingActivity::class.java)
-                .putExtra(EXTRA_ID, alarmId)
-                .putExtra(EXTRA_LABEL, label)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            this, 0, ringIntent(),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val snooze = PendingIntent.getService(
@@ -99,7 +118,7 @@ class AlarmService : Service() {
                 .setAction(ACTION_SNOOZE)
                 .putExtra(EXTRA_ID, alarmId)
                 .putExtra(EXTRA_LABEL, label)
-                .putExtra(EXTRA_MINUTES, 5),
+                .putExtra(EXTRA_MINUTES, snoozeMin),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val stop = PendingIntent.getService(
@@ -115,7 +134,7 @@ class AlarmService : Service() {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setOngoing(true)
             .setContentIntent(openScreen)
-            .addAction(0, "Отложить 5 мин", snooze)
+            .addAction(0, "Отложить $snoozeMin мин", snooze)
             .addAction(0, "Стоп", stop)
         if (fullScreen) builder.setFullScreenIntent(openScreen, true)
         return builder.build()
@@ -135,6 +154,5 @@ class AlarmService : Service() {
         const val EXTRA_MINUTES = "minutes"
         const val CHANNEL_ID = "alarm_ring"
         const val NOTIF_ID = 1001
-        private const val AUTO_STOP_MS = 5 * 60_000L
     }
 }
