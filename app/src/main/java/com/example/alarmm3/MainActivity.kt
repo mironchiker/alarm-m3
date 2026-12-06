@@ -28,9 +28,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -51,17 +55,24 @@ private fun sortedAlarms(list: List<Alarm>) = list.sortedBy { it.hour * 60 + it.
 
 private fun timeText(h: Int, m: Int) = String.format(Locale.getDefault(), "%02d:%02d", h, m)
 
-private fun daysText(days: Set<Int>): String = when {
-    days.isEmpty() || days.size == 7 -> "Каждый день"
-    days == WORKDAYS -> "По будням"
-    days == WEEKEND -> "По выходным"
-    else -> WEEK.filter { it.first in days }.joinToString(" ") { it.second }
+private fun daysText(a: Alarm): String = when {
+    a.oneShot -> "Одноразовый таймер"
+    a.days.isEmpty() || a.days.size == 7 -> "Каждый день"
+    a.days == WORKDAYS -> "По будням"
+    a.days == WEEKEND -> "По выходным"
+    else -> WEEK.filter { it.first in a.days }.joinToString(" ") { it.second }
 }
 
 private fun newAlarm(existing: List<Alarm>): Alarm {
     val c = Calendar.getInstance()
     val id = (existing.maxOfOrNull { it.id } ?: 0) + 1
     return Alarm(id = id, hour = c.get(Calendar.HOUR_OF_DAY), minute = c.get(Calendar.MINUTE))
+}
+
+/** Сдвиг времени на [minutes], с переходом через полночь. */
+private fun shiftTime(a: Alarm, minutes: Int): Alarm {
+    val total = Math.floorMod(a.hour * 60 + a.minute + minutes, 1440)
+    return a.copy(hour = total / 60, minute = total % 60)
 }
 
 @Composable
@@ -87,6 +98,16 @@ fun AlarmScreen() {
     var settings by remember { mutableStateOf(AppSettingsStore.load(ctx)) }
     var crash by remember { mutableStateOf(CrashLog.takeLast(ctx)) }
 
+    // При возврате в приложение перечитываем список (одноразовые таймеры могли выключиться)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) alarms = sortedAlarms(AlarmStore.load(ctx))
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     /** Любая ошибка не роняет приложение, а показывается в диалоге. */
     fun safe(block: () -> Unit) {
         try {
@@ -108,6 +129,30 @@ fun AlarmScreen() {
         AlarmScheduler.cancel(ctx, a)
         alarms = alarms.filter { it.id != a.id }
         AlarmStore.save(ctx, alarms)
+    }
+
+    fun quickTimer(minutes: Int) {
+        val c = Calendar.getInstance().apply { add(Calendar.MINUTE, minutes) }
+        val id = (alarms.maxOfOrNull { it.id } ?: 0) + 1
+        saveAlarm(
+            Alarm(
+                id = id,
+                hour = c.get(Calendar.HOUR_OF_DAY),
+                minute = c.get(Calendar.MINUTE),
+                label = "Таймер $minutes мин",
+                oneShot = true
+            ),
+            null
+        )
+    }
+
+    fun testRing(a: Alarm) = safe {
+        ContextCompat.startForegroundService(
+            ctx,
+            Intent(ctx, AlarmService::class.java)
+                .putExtra(AlarmService.EXTRA_ID, a.id)
+                .putExtra(AlarmService.EXTRA_LABEL, a.label)
+        )
     }
 
     val notifPermission = rememberLauncherForActivityResult(
@@ -139,37 +184,50 @@ fun AlarmScreen() {
             )
         }
     ) { padding ->
-        if (alarms.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text("Пока нет будильников", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Создайте первый, чтобы не проспать.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(16.dp))
-                Button(onClick = { editing = newAlarm(alarms) }) { Text("Создать будильник") }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp,
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 96.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Быстрый таймер", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(5, 10, 30).forEach { min ->
+                            AssistChip(onClick = { quickTimer(min) }, label = { Text("$min мин") })
+                        }
+                    }
+                }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp,
-                    top = padding.calculateTopPadding() + 8.dp,
-                    bottom = padding.calculateBottomPadding() + 96.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+
+            if (alarms.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("Пока нет будильников", style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Создайте первый, чтобы не проспать.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = { editing = newAlarm(alarms) }) { Text("Создать будильник") }
+                    }
+                }
+            } else {
                 items(alarms, key = { it.id }) { alarm ->
                     AlarmCard(
                         alarm = alarm,
                         onToggle = { on -> saveAlarm(alarm.copy(enabled = on), alarm) },
                         onEdit = { editing = alarm },
+                        onTest = { testRing(alarm) },
                         onDelete = { deleteAlarm(alarm) }
                     )
                 }
@@ -225,9 +283,15 @@ fun AlarmScreen() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun AlarmCard(alarm: Alarm, onToggle: (Boolean) -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+fun AlarmCard(
+    alarm: Alarm,
+    onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onTest: () -> Unit,
+    onDelete: () -> Unit
+) {
     val active = alarm.enabled
     val bg = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
     val fg = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
@@ -245,7 +309,7 @@ fun AlarmCard(alarm: Alarm, onToggle: (Boolean) -> Unit, onEdit: () -> Unit, onD
                     )
                     Text(alarm.label, style = MaterialTheme.typography.titleMedium, color = fg)
                     Text(
-                        daysText(alarm.days),
+                        daysText(alarm),
                         style = MaterialTheme.typography.bodyMedium,
                         color = fg.copy(alpha = 0.8f)
                     )
@@ -253,8 +317,9 @@ fun AlarmCard(alarm: Alarm, onToggle: (Boolean) -> Unit, onEdit: () -> Unit, onD
                 Switch(checked = alarm.enabled, onCheckedChange = onToggle)
             }
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AssistChip(onClick = onEdit, label = { Text("Изменить") })
+                AssistChip(onClick = onTest, label = { Text("Проверить") })
                 AssistChip(onClick = onDelete, label = { Text("Удалить") })
             }
         }
@@ -305,6 +370,27 @@ fun AlarmEditorSheet(
                 )
             }
 
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf(-10, -1, 1, 10).forEach { step ->
+                    OutlinedButton(
+                        onClick = { draft = shiftTime(draft, step) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (step > 0) "+$step" else "$step") }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf(-60, -30, 30, 60).forEach { step ->
+                    OutlinedButton(
+                        onClick = { draft = shiftTime(draft, step) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (step > 0) "+${step / 60}ч" else "${step / 60}ч") }
+                }
+            }
+            TextButton(onClick = {
+                val c = Calendar.getInstance()
+                draft = draft.copy(hour = c.get(Calendar.HOUR_OF_DAY), minute = c.get(Calendar.MINUTE))
+            }) { Text("Выставить текущее время") }
+
             OutlinedTextField(
                 value = draft.label,
                 onValueChange = { draft = draft.copy(label = it) },
@@ -315,9 +401,22 @@ fun AlarmEditorSheet(
 
             Text("Повтор", style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                AssistChip(onClick = { draft = draft.copy(days = emptySet()) }, label = { Text("Каждый день") })
-                AssistChip(onClick = { draft = draft.copy(days = WORKDAYS) }, label = { Text("Будни") })
-                AssistChip(onClick = { draft = draft.copy(days = WEEKEND) }, label = { Text("Выходные") })
+                AssistChip(
+                    onClick = { draft = draft.copy(days = emptySet(), oneShot = false) },
+                    label = { Text("Каждый день") }
+                )
+                AssistChip(
+                    onClick = { draft = draft.copy(days = WORKDAYS, oneShot = false) },
+                    label = { Text("Будни") }
+                )
+                AssistChip(
+                    onClick = { draft = draft.copy(days = WEEKEND, oneShot = false) },
+                    label = { Text("Выходные") }
+                )
+                AssistChip(
+                    onClick = { draft = draft.copy(oneShot = true) },
+                    label = { Text("Один раз") }
+                )
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 WEEK.forEach { (day, name) ->
@@ -325,7 +424,8 @@ fun AlarmEditorSheet(
                         selected = day in draft.days,
                         onClick = {
                             draft = draft.copy(
-                                days = if (day in draft.days) draft.days - day else draft.days + day
+                                days = if (day in draft.days) draft.days - day else draft.days + day,
+                                oneShot = false
                             )
                         },
                         label = { Text(name) }
