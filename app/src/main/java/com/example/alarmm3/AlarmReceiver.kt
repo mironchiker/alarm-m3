@@ -12,10 +12,18 @@ class AlarmReceiver : BroadcastReceiver() {
         val label = intent.getStringExtra(AlarmService.EXTRA_LABEL) ?: "Будильник"
         val snooze = intent.getBooleanExtra(EXTRA_SNOOZE, false)
 
-        val alarm = AlarmStore.load(context).find { it.id == id }
-        // Ставим следующий звонок на завтра (слот системного будильника освобождается)
-        if (alarm != null && alarm.enabled) AlarmScheduler.schedule(context, alarm)
-        if (!snooze && alarm?.enabled != true) return
+        if (!snooze) {
+            val alarms = AlarmStore.load(context)
+            val alarm = alarms.find { it.id == id }
+            if (alarm == null || !alarm.enabled) return
+            if (alarm.oneShot) {
+                // Одноразовый таймер: выключаем, больше не повторяем
+                AlarmStore.save(context, alarms.map { if (it.id == id) it.copy(enabled = false) else it })
+            } else {
+                // Повтор: ставим следующий звонок (на завтра или на ближайший подходящий день)
+                AlarmScheduler.schedule(context, alarm)
+            }
+        }
 
         val svc = Intent(context, AlarmService::class.java)
             .putExtra(AlarmService.EXTRA_ID, id)
