@@ -4,6 +4,13 @@ import android.content.Context
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -14,7 +21,21 @@ data class AppSettings(
     val customUri: String? = null,
     val volume: Float = 0.8f,
     val fadeSec: Int = 10,
-    val vibrate: Boolean = true
+    val vibrate: Boolean = true,
+    /** id темы из [Themes.options] */
+    val themeId: String = "dynamic",
+    /** system | light | dark */
+    val darkMode: String = "system",
+    /** Отложить по умолчанию, минут */
+    val snoozeMin: Int = 5,
+    /** Через сколько минут звонок выключится сам */
+    val autoStopMin: Int = 5,
+    /** true: полный экран поверх всего (нужно разрешение). false: только уведомление, если пользуешься телефоном */
+    val alwaysOverlay: Boolean = true,
+    /** Режим разработчика открывается 5 нажатиями на версию */
+    val devUnlocked: Boolean = false,
+    /** Отладочная информация о показе будильника */
+    val testMode: Boolean = false
 )
 
 object AppSettingsStore {
@@ -28,7 +49,14 @@ object AppSettingsStore {
             customUri = p.getString("customUri", null),
             volume = p.getFloat("volume", d.volume),
             fadeSec = p.getInt("fadeSec", d.fadeSec),
-            vibrate = p.getBoolean("vibrate", d.vibrate)
+            vibrate = p.getBoolean("vibrate", d.vibrate),
+            themeId = p.getString("themeId", d.themeId) ?: d.themeId,
+            darkMode = p.getString("darkMode", d.darkMode) ?: d.darkMode,
+            snoozeMin = p.getInt("snoozeMin", d.snoozeMin),
+            autoStopMin = p.getInt("autoStopMin", d.autoStopMin),
+            alwaysOverlay = p.getBoolean("alwaysOverlay", d.alwaysOverlay),
+            devUnlocked = p.getBoolean("devUnlocked", d.devUnlocked),
+            testMode = p.getBoolean("testMode", d.testMode)
         )
     }
 
@@ -39,7 +67,72 @@ object AppSettingsStore {
             .putFloat("volume", s.volume)
             .putInt("fadeSec", s.fadeSec)
             .putBoolean("vibrate", s.vibrate)
+            .putString("themeId", s.themeId)
+            .putString("darkMode", s.darkMode)
+            .putInt("snoozeMin", s.snoozeMin)
+            .putInt("autoStopMin", s.autoStopMin)
+            .putBoolean("alwaysOverlay", s.alwaysOverlay)
+            .putBoolean("devUnlocked", s.devUnlocked)
+            .putBoolean("testMode", s.testMode)
             .apply()
+    }
+}
+
+data class ThemeOption(val id: String, val title: String, val seed: Color?)
+
+object Themes {
+    val options = listOf(
+        ThemeOption("dynamic", "Системная (Material You)", null),
+        ThemeOption("ocean", "Океан", Color(0xFF1565C0)),
+        ThemeOption("forest", "Лес", Color(0xFF2E7D32)),
+        ThemeOption("sunset", "Закат", Color(0xFFE64A19)),
+        ThemeOption("lavender", "Лаванда", Color(0xFF6A4FB3)),
+        ThemeOption("rose", "Роза", Color(0xFFC2185B)),
+        ThemeOption("mono", "Монохром", Color(0xFF455A64))
+    )
+
+    fun scheme(ctx: Context, themeId: String, dark: Boolean): ColorScheme {
+        val seed = options.firstOrNull { it.id == themeId }?.seed
+        if (seed == null) {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+            } else {
+                custom(Color(0xFF1565C0), dark)
+            }
+        }
+        return custom(seed, dark)
+    }
+
+    /** Смешивает цвет [a] с [b]; t — доля цвета a. */
+    private fun mix(a: Color, b: Color, t: Float) = Color(
+        red = b.red + (a.red - b.red) * t,
+        green = b.green + (a.green - b.green) * t,
+        blue = b.blue + (a.blue - b.blue) * t
+    )
+
+    private fun custom(seed: Color, dark: Boolean): ColorScheme {
+        val white = Color.White
+        val black = Color.Black
+        return if (dark) {
+            val bg = Color(0xFF121212)
+            darkColorScheme(
+                primary = mix(seed, white, 0.35f),
+                onPrimary = black,
+                primaryContainer = mix(seed, bg, 0.35f),
+                onPrimaryContainer = mix(seed, white, 0.85f),
+                secondaryContainer = mix(seed, bg, 0.25f),
+                onSecondaryContainer = mix(seed, white, 0.8f)
+            )
+        } else {
+            lightColorScheme(
+                primary = seed,
+                onPrimary = white,
+                primaryContainer = mix(seed, white, 0.18f),
+                onPrimaryContainer = mix(seed, black, 0.55f),
+                secondaryContainer = mix(seed, white, 0.10f),
+                onSecondaryContainer = mix(seed, black, 0.5f)
+            )
+        }
     }
 }
 
