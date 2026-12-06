@@ -42,7 +42,8 @@ class AlarmService : Service() {
         when (intent?.action) {
             ACTION_STOP -> stopRinging()
             ACTION_SNOOZE -> {
-                AlarmScheduler.snooze(this, id, lbl)
+                val minutes = intent.getIntExtra(EXTRA_MINUTES, 5)
+                AlarmScheduler.snooze(this, id, lbl, minutes)
                 stopRinging()
             }
             else -> {
@@ -86,7 +87,8 @@ class AlarmService : Service() {
             Intent(this, AlarmService::class.java)
                 .setAction(ACTION_SNOOZE)
                 .putExtra(EXTRA_ID, alarmId)
-                .putExtra(EXTRA_LABEL, label),
+                .putExtra(EXTRA_LABEL, label)
+                .putExtra(EXTRA_MINUTES, 5),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val stop = PendingIntent.getService(
@@ -103,7 +105,7 @@ class AlarmService : Service() {
             .setOngoing(true)
             .setContentIntent(fullScreen)
             .setFullScreenIntent(fullScreen, true)
-            .addAction(0, "Отложить", snooze)
+            .addAction(0, "Отложить 5 мин", snooze)
             .addAction(0, "Стоп", stop)
             .build()
     }
@@ -119,6 +121,7 @@ class AlarmService : Service() {
         const val ACTION_SNOOZE = "com.example.alarmm3.SNOOZE"
         const val EXTRA_ID = "id"
         const val EXTRA_LABEL = "label"
+        const val EXTRA_MINUTES = "minutes"
         const val CHANNEL_ID = "alarm_ring"
         const val NOTIF_ID = 1001
         private const val AUTO_STOP_MS = 5 * 60_000L
