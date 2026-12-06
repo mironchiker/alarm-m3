@@ -21,13 +21,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.util.Calendar
@@ -37,8 +38,30 @@ import kotlin.math.roundToInt
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         setContent { AlarmTheme { AlarmScreen() } }
     }
+}
+
+private val WEEK = listOf(2 to "Пн", 3 to "Вт", 4 to "Ср", 5 to "Чт", 6 to "Пт", 7 to "Сб", 1 to "Вс")
+private val WORKDAYS = setOf(2, 3, 4, 5, 6)
+private val WEEKEND = setOf(1, 7)
+
+private fun sortedAlarms(list: List<Alarm>) = list.sortedBy { it.hour * 60 + it.minute }
+
+private fun timeText(h: Int, m: Int) = String.format(Locale.getDefault(), "%02d:%02d", h, m)
+
+private fun daysText(days: Set<Int>): String = when {
+    days.isEmpty() || days.size == 7 -> "Каждый день"
+    days == WORKDAYS -> "По будням"
+    days == WEEKEND -> "По выходным"
+    else -> WEEK.filter { it.first in days }.joinToString(" ") { it.second }
+}
+
+private fun newAlarm(existing: List<Alarm>): Alarm {
+    val c = Calendar.getInstance()
+    val id = (existing.maxOfOrNull { it.id } ?: 0) + 1
+    return Alarm(id = id, hour = c.get(Calendar.HOUR_OF_DAY), minute = c.get(Calendar.MINUTE))
 }
 
 @Composable
@@ -58,14 +81,32 @@ fun AlarmTheme(content: @Composable () -> Unit) {
 @Composable
 fun AlarmScreen() {
     val ctx = LocalContext.current
-    var alarms by remember {
-        mutableStateOf(AlarmStore.load(ctx).sortedBy { it.hour * 60 + it.minute })
-    }
+    var alarms by remember { mutableStateOf(sortedAlarms(AlarmStore.load(ctx))) }
+    var editing by remember { mutableStateOf<Alarm?>(null) }
     var showSound by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(AppSettingsStore.load(ctx)) }
+    var crash by remember { mutableStateOf(CrashLog.takeLast(ctx)) }
 
-    fun commit(list: List<Alarm>) {
-        alarms = list.sortedBy { it.hour * 60 + it.minute }
+    /** Любая ошибка не роняет приложение, а показывается в диалоге. */
+    fun safe(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Throwable) {
+            CrashLog.save(ctx, e)
+            crash = CrashLog.takeLast(ctx)
+        }
+    }
+
+    fun saveAlarm(updated: Alarm, previous: Alarm?) = safe {
+        if (previous != null) AlarmScheduler.cancel(ctx, previous)
+        alarms = sortedAlarms(alarms.filter { it.id != updated.id } + updated)
+        AlarmStore.save(ctx, alarms)
+        if (updated.enabled) AlarmScheduler.schedule(ctx, updated)
+    }
+
+    fun deleteAlarm(a: Alarm) = safe {
+        AlarmScheduler.cancel(ctx, a)
+        alarms = alarms.filter { it.id != a.id }
         AlarmStore.save(ctx, alarms)
     }
 
@@ -85,40 +126,34 @@ fun AlarmScreen() {
                 title = { Text("Будильник", fontWeight = FontWeight.SemiBold) },
                 actions = {
                     TextButton(onClick = { showSound = true }) { Text("Звук") }
+                    TextButton(onClick = { safe { AlarmPlayer.preview(ctx, settings) } }) { Text("Тест") }
                 },
                 scrollBehavior = scrollBehavior
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = {
-                val now = Calendar.getInstance()
-                TimePickerDialog(
-                    ctx,
-                    { _, h, m ->
-                        val newId = (alarms.maxOfOrNull { it.id } ?: 0) + 1
-                        val alarm = Alarm(id = newId, hour = h, minute = m)
-                        commit(alarms + alarm)
-                        AlarmScheduler.schedule(ctx, alarm)
-                    },
-                    now.get(Calendar.HOUR_OF_DAY),
-                    now.get(Calendar.MINUTE),
-                    true
-                ).show()
-            }) {
-                Icon(Icons.Filled.Add, contentDescription = "Добавить будильник")
-            }
+            ExtendedFloatingActionButton(
+                onClick = { editing = newAlarm(alarms) },
+                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                text = { Text("Новый") }
+            )
         }
     ) { padding ->
         if (alarms.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentAlignment = Alignment.Center
+            Column(
+                modifier = Modifier.fillMaxSize().padding(padding).padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
+                Text("Пока нет будильников", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    "Нет будильников.\nНажмите +, чтобы добавить.",
-                    style = MaterialTheme.typography.bodyLarge,
+                    "Создайте первый, чтобы не проспать.",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = { editing = newAlarm(alarms) }) { Text("Создать будильник") }
             }
         } else {
             LazyColumn(
@@ -133,20 +168,30 @@ fun AlarmScreen() {
                 items(alarms, key = { it.id }) { alarm ->
                     AlarmCard(
                         alarm = alarm,
-                        onToggle = { on ->
-                            val updated = alarm.copy(enabled = on)
-                            commit(alarms.map { if (it.id == alarm.id) updated else it })
-                            if (on) AlarmScheduler.schedule(ctx, updated)
-                            else AlarmScheduler.cancel(ctx, alarm)
-                        },
-                        onDelete = {
-                            AlarmScheduler.cancel(ctx, alarm)
-                            commit(alarms.filter { it.id != alarm.id })
-                        }
+                        onToggle = { on -> saveAlarm(alarm.copy(enabled = on), alarm) },
+                        onEdit = { editing = alarm },
+                        onDelete = { deleteAlarm(alarm) }
                     )
                 }
             }
         }
+    }
+
+    editing?.let { draft ->
+        AlarmEditorSheet(
+            alarm = draft,
+            isNew = alarms.none { it.id == draft.id },
+            onSave = { saved ->
+                val previous = alarms.firstOrNull { it.id == saved.id }
+                editing = null
+                saveAlarm(saved, previous)
+            },
+            onDelete = {
+                editing = null
+                deleteAlarm(draft)
+            },
+            onDismiss = { editing = null }
+        )
     }
 
     if (showSound) {
@@ -159,32 +204,149 @@ fun AlarmScreen() {
             onDismiss = { showSound = false }
         )
     }
+
+    crash?.let { text ->
+        val clipboard = LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = { crash = null },
+            title = { Text("Произошла ошибка") },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    Text(text, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { clipboard.setText(AnnotatedString(text)) }) { Text("Скопировать") }
+            },
+            dismissButton = {
+                TextButton(onClick = { crash = null }) { Text("Закрыть") }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AlarmCard(alarm: Alarm, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth()
-                .padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
+fun AlarmCard(alarm: Alarm, onToggle: (Boolean) -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+    val active = alarm.enabled
+    val bg = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+    val fg = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.elevatedCardColors(containerColor = bg)
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = timeText(alarm.hour, alarm.minute),
+                        style = MaterialTheme.typography.displayMedium,
+                        color = fg
+                    )
+                    Text(alarm.label, style = MaterialTheme.typography.titleMedium, color = fg)
+                    Text(
+                        daysText(alarm.days),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = fg.copy(alpha = 0.8f)
+                    )
+                }
+                Switch(checked = alarm.enabled, onCheckedChange = onToggle)
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AssistChip(onClick = onEdit, label = { Text("Изменить") })
+                AssistChip(onClick = onDelete, label = { Text("Удалить") })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun AlarmEditorSheet(
+    alarm: Alarm,
+    isNew: Boolean,
+    onSave: (Alarm) -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ctx = LocalContext.current
+    var draft by remember { mutableStateOf(alarm) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Text(
+                if (isNew) "Новый будильник" else "Редактирование",
+                style = MaterialTheme.typography.titleLarge
+            )
+
+            OutlinedButton(
+                onClick = {
+                    TimePickerDialog(
+                        ctx,
+                        { _, h, m -> draft = draft.copy(hour = h, minute = m) },
+                        draft.hour,
+                        draft.minute,
+                        true
+                    ).show()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text(
-                    text = String.format(Locale.getDefault(), "%02d:%02d", alarm.hour, alarm.minute),
-                    style = MaterialTheme.typography.displayMedium,
-                    color = if (alarm.enabled) MaterialTheme.colorScheme.onSurface
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = alarm.label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    "Время: " + timeText(draft.hour, draft.minute),
+                    style = MaterialTheme.typography.headlineSmall
                 )
             }
-            Switch(checked = alarm.enabled, onCheckedChange = onToggle)
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Filled.Delete, contentDescription = "Удалить")
+
+            OutlinedTextField(
+                value = draft.label,
+                onValueChange = { draft = draft.copy(label = it) },
+                label = { Text("Название") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text("Повтор", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AssistChip(onClick = { draft = draft.copy(days = emptySet()) }, label = { Text("Каждый день") })
+                AssistChip(onClick = { draft = draft.copy(days = WORKDAYS) }, label = { Text("Будни") })
+                AssistChip(onClick = { draft = draft.copy(days = WEEKEND) }, label = { Text("Выходные") })
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                WEEK.forEach { (day, name) ->
+                    FilterChip(
+                        selected = day in draft.days,
+                        onClick = {
+                            draft = draft.copy(
+                                days = if (day in draft.days) draft.days - day else draft.days + day
+                            )
+                        },
+                        label = { Text(name) }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!isNew) {
+                    TextButton(onClick = onDelete) {
+                        Text("Удалить", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text("Отмена") }
+                Button(onClick = { onSave(draft) }) { Text("Сохранить") }
             }
         }
     }
