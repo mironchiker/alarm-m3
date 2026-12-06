@@ -15,7 +15,9 @@ data class Alarm(
     val label: String = "Будильник",
     val enabled: Boolean = true,
     /** Calendar.DAY_OF_WEEK: 1 = Вс … 7 = Сб. Пустой набор = каждый день. */
-    val days: Set<Int> = emptySet()
+    val days: Set<Int> = emptySet(),
+    /** Одноразовый: после срабатывания выключается сам (быстрые таймеры). */
+    val oneShot: Boolean = false
 )
 
 object AlarmStore {
@@ -37,7 +39,8 @@ object AlarmStore {
                 minute = o.getInt("minute"),
                 label = o.optString("label", "Будильник"),
                 enabled = o.optBoolean("enabled", true),
-                days = days
+                days = days,
+                oneShot = o.optBoolean("oneShot", false)
             )
         }
     }
@@ -53,6 +56,7 @@ object AlarmStore {
                     .put("label", a.label)
                     .put("enabled", a.enabled)
                     .put("days", JSONArray(a.days.toList()))
+                    .put("oneShot", a.oneShot)
             )
         }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
