@@ -1,5 +1,6 @@
 package com.example.alarmm3
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,11 +12,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
 /**
- * Foreground-сервис, который держит звонок живым, даже если приложение закрыто.
- * Показывает полноэкранное уведомление поверх блокировки и других приложений.
+ * Foreground-сервис: держит звонок живым, даже если приложение закрыто.
+ * Если экран заблокирован или выключен — полноэкранный экран поверх всего.
+ * Если телефоном пользуются — только уведомление (heads-up), со звуком.
  */
 class AlarmService : Service() {
 
@@ -49,13 +52,21 @@ class AlarmService : Service() {
             else -> {
                 alarmId = id
                 label = lbl
-                startAsForeground(buildNotification())
+                val fullScreen = isLockedOrScreenOff()
+                startAsForeground(buildNotification(fullScreen))
                 AlarmPlayer.start(this, AppSettingsStore.load(this))
                 handler.removeCallbacks(autoStop)
                 handler.postDelayed(autoStop, AUTO_STOP_MS)
             }
         }
         return START_NOT_STICKY
+    }
+
+    /** true, если экран выключен или заблокирован: тогда показываем полный экран. */
+    private fun isLockedOrScreenOff(): Boolean {
+        val pm = getSystemService(PowerManager::class.java)
+        val km = getSystemService(KeyguardManager::class.java)
+        return !pm.isInteractive || km.isKeyguardLocked
     }
 
     private fun stopRinging() {
@@ -73,8 +84,8 @@ class AlarmService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification {
-        val fullScreen = PendingIntent.getActivity(
+    private fun buildNotification(fullScreen: Boolean): Notification {
+        val openScreen = PendingIntent.getActivity(
             this, 0,
             Intent(this, AlarmRingActivity::class.java)
                 .putExtra(EXTRA_ID, alarmId)
@@ -96,18 +107,18 @@ class AlarmService : Service() {
             Intent(this, AlarmService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(label)
-            .setContentText("Будильник звонит")
+            .setContentText(if (fullScreen) "Будильник звонит" else "Будильник · нажмите, чтобы открыть")
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setOngoing(true)
-            .setContentIntent(fullScreen)
-            .setFullScreenIntent(fullScreen, true)
+            .setContentIntent(openScreen)
             .addAction(0, "Отложить 5 мин", snooze)
             .addAction(0, "Стоп", stop)
-            .build()
+        if (fullScreen) builder.setFullScreenIntent(openScreen, true)
+        return builder.build()
     }
 
     override fun onDestroy() {
