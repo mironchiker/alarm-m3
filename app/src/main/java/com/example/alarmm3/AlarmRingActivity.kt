@@ -43,26 +43,27 @@ class AlarmRingActivity : ComponentActivity() {
             AlarmTheme {
                 RingScreen(
                     label = label,
-                    onSnooze = { send(AlarmService.ACTION_SNOOZE) },
-                    onStop = { send(AlarmService.ACTION_STOP) }
+                    onSnooze = { minutes -> send(AlarmService.ACTION_SNOOZE, minutes) },
+                    onStop = { send(AlarmService.ACTION_STOP, 0) }
                 )
             }
         }
     }
 
-    private fun send(action: String) {
+    private fun send(action: String, minutes: Int) {
         startService(
             Intent(this, AlarmService::class.java)
                 .setAction(action)
                 .putExtra(AlarmService.EXTRA_ID, alarmId)
                 .putExtra(AlarmService.EXTRA_LABEL, label)
+                .putExtra(AlarmService.EXTRA_MINUTES, minutes)
         )
         finish()
     }
 }
 
 @Composable
-fun RingScreen(label: String, onSnooze: () -> Unit, onStop: () -> Unit) {
+fun RingScreen(label: String, onSnooze: (Int) -> Unit, onStop: () -> Unit) {
     val now = remember {
         val c = Calendar.getInstance()
         String.format(Locale.getDefault(), "%02d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
@@ -89,18 +90,33 @@ fun RingScreen(label: String, onSnooze: () -> Unit, onStop: () -> Unit) {
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onSnooze,
-                    modifier = Modifier.weight(1f).height(64.dp)
-                ) { Text("Отложить 5 мин") }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Отложить",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onSnooze(5) },
+                        modifier = Modifier.weight(1f).height(60.dp)
+                    ) { Text("5 мин") }
+                    OutlinedButton(
+                        onClick = { onSnooze(10) },
+                        modifier = Modifier.weight(1f).height(60.dp)
+                    ) { Text("10 мин") }
+                    OutlinedButton(
+                        onClick = { onSnooze(15) },
+                        modifier = Modifier.weight(1f).height(60.dp)
+                    ) { Text("15 мин") }
+                }
                 Button(
                     onClick = onStop,
-                    modifier = Modifier.weight(1f).height(64.dp)
-                ) { Text("Стоп") }
+                    modifier = Modifier.fillMaxWidth().height(72.dp)
+                ) { Text("Остановить", style = MaterialTheme.typography.titleMedium) }
             }
         }
     }
