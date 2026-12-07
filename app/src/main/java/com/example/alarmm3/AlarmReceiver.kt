@@ -11,11 +11,15 @@ class AlarmReceiver : BroadcastReceiver() {
         val id = intent.getIntExtra(AlarmService.EXTRA_ID, -1)
         val label = intent.getStringExtra(AlarmService.EXTRA_LABEL) ?: "Будильник"
         val snooze = intent.getBooleanExtra(EXTRA_SNOOZE, false)
+        RingLog.add(context, "сигнал id=$id ${if (snooze) "(отложенный)" else ""} ${RingLog.deviceState(context)}")
 
         if (!snooze) {
             val alarms = AlarmStore.load(context)
             val alarm = alarms.find { it.id == id }
-            if (alarm == null || !alarm.enabled) return
+            if (alarm == null || !alarm.enabled) {
+                RingLog.add(context, "будильник id=$id не найден или выключен, звонка нет")
+                return
+            }
             if (alarm.oneShot) {
                 // Одноразовый таймер: выключаем, больше не повторяем
                 AlarmStore.save(context, alarms.map { if (it.id == id) it.copy(enabled = false) else it })
@@ -28,7 +32,11 @@ class AlarmReceiver : BroadcastReceiver() {
         val svc = Intent(context, AlarmService::class.java)
             .putExtra(AlarmService.EXTRA_ID, id)
             .putExtra(AlarmService.EXTRA_LABEL, label)
-        ContextCompat.startForegroundService(context, svc)
+        try {
+            ContextCompat.startForegroundService(context, svc)
+        } catch (e: Exception) {
+            RingLog.add(context, "не удалось запустить сервис: ${e.javaClass.simpleName} ${e.message}")
+        }
     }
 
     companion object {
