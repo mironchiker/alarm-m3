@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Рисунок будильника по референсу, уменьшен и центрирован в безопасной зоне -->
+    <group
+        android:scaleX="0.093"
+        android:scaleY="0.093"
+        android:translateX="-4.3"
+        android:translateY="-4.8">
+        <!-- Корпус -->
+        <path
+            android:strokeColor="#707070"
+            android:strokeWidth="14"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M387,705 A240,240 0 1,0 867,705 A240,240 0 1,0 387,705" />
+        <!-- Верхняя дуга и ножка -->
+        <path
+            android:strokeColor="#707070"
+            android:strokeWidth="14"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M490,380 C520,325 560,318 627,318 C695,318 735,325 765,380 M600,425 L655,425 M627,465 L627,425" />
+        <!-- Звонки -->
+        <path
+            android:strokeColor="#707070"
+            android:strokeWidth="14"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M370,522 L530,430 C505,395 470,378 430,380 C385,385 355,430 370,522 M884,522 L724,430 C749,395 784,378 824,380 C869,385 899,430 884,522" />
+        <!-- Кнопки на звонках -->
+        <path
+            android:fillColor="#707070"
+            android:pathData="M408,357 A18,18 0 1,0 408,393 A18,18 0 1,0 408,357 M846,357 A18,18 0 1,0 846,393 A18,18 0 1,0 846,357" />
+        <!-- Ножки -->
+        <path
+            android:strokeColor="#707070"
+            android:strokeWidth="14"
+            android:strokeLineCap="round"
+            android:pathData="M478,900 L452,945 M776,900 L802,945" />
+        <!-- Стрелки -->
+        <path
+            android:strokeColor="#707070"
+            android:strokeWidth="14"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M627,580 L627,705 L738,768" />
+        <!-- Деления -->
+        <path
+            android:strokeColor="#707070"
+            android:strokeWidth="14"
+            android:strokeLineCap="round"
+            android:pathData="M627,515 L627,555 M817,705 L777,705 M627,895 L627,855 M437,705 L477,705 M722,540 L702,575 M792,610 L757,630 M792,800 L757,780 M722,869 L702,834 M532,869 L552,834 M462,800 L497,780 M462,610 L497,630 M532,540 L552,575" />
+    </group>
+</vector>
