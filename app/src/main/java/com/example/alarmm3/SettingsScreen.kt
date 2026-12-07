@@ -1,5 +1,11 @@
 package com.example.alarmm3
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings as SystemSettings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -12,7 +18,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -29,11 +38,13 @@ fun SettingsScreen(
     onDeleteAlarms: () -> Unit
 ) {
     val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     BackHandler(onBack = onBack)
 
     var versionTaps by remember { mutableStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
+    var journal by remember { mutableStateOf(RingLog.read(ctx)) }
 
     Scaffold(
         topBar = {
@@ -153,6 +164,47 @@ fun SettingsScreen(
                 Button(onClick = onTestRing, modifier = Modifier.fillMaxWidth()) {
                     Text("Проверить полный экран")
                 }
+
+                SectionTitle("Диагностика")
+                Text("Состояние телефона сейчас", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    RingLog.deviceState(ctx),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text("Журнал звонков", style = MaterialTheme.typography.labelLarge)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(journal, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { journal = RingLog.read(ctx) }) { Text("Обновить") }
+                    OutlinedButton(onClick = { clipboard.setText(AnnotatedString(journal)) }) { Text("Скопировать") }
+                    OutlinedButton(onClick = {
+                        RingLog.clear(ctx)
+                        journal = RingLog.read(ctx)
+                    }) { Text("Очистить") }
+                }
+                OutlinedButton(
+                    onClick = { openSystem(ctx, SystemSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, false) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Настройки батареи") }
+                OutlinedButton(
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            openSystem(ctx, "android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", true)
+                        } else {
+                            openSystem(ctx, SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Полноэкранные уведомления") }
+
+                SectionTitle("Опасная зона")
                 OutlinedButton(onClick = { confirmReset = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Сбросить настройки")
                 }
@@ -194,6 +246,23 @@ fun SettingsScreen(
                 }) { Text("Сбросить") }
             },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Отмена") } }
+        )
+    }
+}
+
+/** Открывает системный экран настроек. [withPackage] — открыть конкретно для этого приложения. */
+private fun openSystem(ctx: Context, action: String, withPackage: Boolean) {
+    val intent = if (withPackage) {
+        Intent(action, Uri.parse("package:${ctx.packageName}"))
+    } else {
+        Intent(action)
+    }
+    try {
+        ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: ActivityNotFoundException) {
+        ctx.startActivity(
+            Intent(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
 }
