@@ -49,9 +49,13 @@ class AlarmService : Service() {
         val lbl = intent?.getStringExtra(EXTRA_LABEL) ?: label
         val s = AppSettingsStore.load(this)
         when (intent?.action) {
-            ACTION_STOP -> stopRinging()
+            ACTION_STOP -> {
+                RingLog.add(this, "звонок остановлен пользователем")
+                stopRinging()
+            }
             ACTION_SNOOZE -> {
                 val minutes = intent.getIntExtra(EXTRA_MINUTES, s.snoozeMin)
+                RingLog.add(this, "отложено на $minutes мин")
                 AlarmScheduler.snooze(this, id, lbl, minutes)
                 stopRinging()
             }
@@ -63,12 +67,26 @@ class AlarmService : Service() {
                 // Экран звонка поверх всего: либо режим «всегда», либо экран заблокирован
                 val showScreen = overlayOk && (s.alwaysOverlay || locked)
                 val fsiAllowed = fullScreenAllowed()
+                RingLog.add(
+                    this,
+                    "звонок id=$id: экран_поверх=$showScreen заблок=$locked полноэкр_разрешён=$fsiAllowed"
+                )
 
                 acquireWakeLock()
-                startAsForeground(
-                    buildNotification(fullScreen = (locked || showScreen) && fsiAllowed, snoozeMin = s.snoozeMin)
-                )
-                if (showScreen) startActivity(ringIntent())
+                try {
+                    startAsForeground(
+                        buildNotification(fullScreen = (locked || showScreen) && fsiAllowed, snoozeMin = s.snoozeMin)
+                    )
+                } catch (e: Exception) {
+                    RingLog.add(this, "ошибка уведомления: ${e.javaClass.simpleName} ${e.message}")
+                }
+                if (showScreen) {
+                    try {
+                        startActivity(ringIntent())
+                    } catch (e: Exception) {
+                        RingLog.add(this, "экран не открылся: ${e.javaClass.simpleName} ${e.message}")
+                    }
+                }
                 AlarmPlayer.start(this, s)
 
                 handler.removeCallbacks(autoStop)
