@@ -35,6 +35,35 @@ object RingLog {
             .edit().remove(KEY).commit()
     }
 
+    /**
+     * Полный отчёт для копирования: состояние телефона, журнал звонков,
+     * последняя ошибка и системный лог этого приложения.
+     */
+    fun fullReport(ctx: Context): String {
+        val sb = StringBuilder()
+        sb.appendLine("=== Будильник M3: отчёт ===")
+        sb.appendLine(deviceState(ctx))
+        sb.appendLine()
+        sb.appendLine("=== Журнал звонков ===")
+        sb.appendLine(read(ctx))
+        sb.appendLine()
+        sb.appendLine("=== Последняя ошибка ===")
+        sb.appendLine(CrashLog.peek(ctx) ?: "нет")
+        sb.appendLine()
+        sb.appendLine("=== Системный лог (logcat, это приложение) ===")
+        sb.appendLine(logcat())
+        return sb.toString()
+    }
+
+    /** Системный лог только этого процесса: приложению доступны только свои записи. */
+    private fun logcat(): String = runCatching {
+        val pid = android.os.Process.myPid()
+        val proc = Runtime.getRuntime().exec(
+            arrayOf("logcat", "-d", "-t", "400", "-v", "time", "--pid=$pid")
+        )
+        proc.inputStream.bufferedReader().use { it.readText() }.ifBlank { "пусто" }
+    }.getOrElse { "не удалось прочитать logcat: ${it.message}" }
+
     /** Снимок состояния телефона: экран, блокировка, права, батарея, режим ожидания приложения. */
     fun deviceState(ctx: Context): String {
         val pm = ctx.getSystemService(PowerManager::class.java)
@@ -45,7 +74,8 @@ object RingLog {
         val unrestricted = pm.isIgnoringBatteryOptimizations(ctx.packageName)
         return "экран_вкл=${pm.isInteractive} заблок=${km.isKeyguardLocked} " +
             "поверх=$overlay полноэкр=$fsi без_батареи=$unrestricted режим_ожидания=${standbyBucket(ctx)} " +
-            "android=${Build.VERSION.SDK_INT} устройство=${Build.MANUFACTURER} ${Build.MODEL}"
+            "android=${Build.VERSION.SDK_INT} устройство=${Build.MANUFACTURER} ${Build.MODEL} " +
+            "версия_приложения=1.1(2)"
     }
 
     private fun standbyBucket(ctx: Context): String {
