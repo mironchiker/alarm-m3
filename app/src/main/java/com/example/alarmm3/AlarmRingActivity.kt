@@ -37,6 +37,7 @@ class AlarmRingActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         readIntent(intent)
+        RingLog.add(this, "экран звонка открыт: $label ${RingLog.deviceState(this)}")
 
         setContent {
             AlarmTheme(AppSettingsStore.load(this)) {
