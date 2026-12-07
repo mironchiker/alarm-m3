@@ -33,18 +33,29 @@ jobs:
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk "AlarmM3-v${{ github.run_number }}.apk"
+      - name: Prepare APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk AlarmM3.apk
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AlarmM3-build-${{ github.run_number }}
-          path: AlarmM3-v${{ github.run_number }}.apk
+      - name: Remove old builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Удаляем старые сборки: прежний релиз latest и все промежуточные v1.1.*
+          TAGS=$(gh release list -R "${{ github.repository }}" --limit 200 --json tagName --jq '.[].tagName' || true)
+          for tag in $TAGS; do
+            case "$tag" in
+              latest|v1.1.*)
+                echo "Удаляю $tag"
+                gh release delete "$tag" -R "${{ github.repository }}" --yes --cleanup-tag || true
+                ;;
+            esac
+          done
 
-      - name: Create GitHub Release
+      - name: Publish latest build
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.${{ github.run_number }}
-          name: Будильник M3 v1.1 (сборка ${{ github.run_number }})
-          files: AlarmM3-v${{ github.run_number }}.apk
-          generate_release_notes: true
+          tag_name: latest
+          name: Будильник M3 · последняя сборка (№${{ github.run_number }})
+          body: "Сборка №${{ github.run_number }}. Предыдущие сборки удаляются автоматически."
+          files: AlarmM3.apk
+          make_latest: true
