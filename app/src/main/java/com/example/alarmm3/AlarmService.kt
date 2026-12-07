@@ -19,9 +19,9 @@ import androidx.core.app.NotificationCompat
 
 /**
  * Foreground-сервис: держит звонок живым, даже если приложение закрыто.
- *  - Разрешение «поверх других приложений» + режим «Всегда поверх»: экран звонка открывается сразу поверх всего.
- *  - Экран заблокирован или выключен: полноэкранное уведомление.
- *  - Иначе: только уведомление (heads-up) со звуком.
+ *  - Экран выключен/заблокирован: полноэкранное уведомление (оно включает экран) + экран звонка поверх блокировки.
+ *  - Разрешение «поверх других приложений» и режим «Всегда поверх»: экран звонка поверх всего.
+ *  - Иначе: только уведомление со звуком.
  */
 class AlarmService : Service() {
 
@@ -29,6 +29,7 @@ class AlarmService : Service() {
     private val autoStop = Runnable { stopRinging() }
     private var alarmId = -1
     private var label = "Будильник"
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -36,6 +37,7 @@ class AlarmService : Service() {
             NotificationChannel(CHANNEL_ID, "Звонок будильника", NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(null, null) // звук проигрывает AlarmPlayer
                 enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
         )
     }
@@ -58,9 +60,14 @@ class AlarmService : Service() {
                 label = lbl
                 val overlayOk = SystemSettings.canDrawOverlays(this)
                 val locked = isLockedOrScreenOff()
-                val showScreen = overlayOk && s.alwaysOverlay
+                // Экран звонка поверх всего: либо режим «всегда», либо экран заблокирован
+                val showScreen = overlayOk && (s.alwaysOverlay || locked)
+                val fsiAllowed = fullScreenAllowed()
 
-                startAsForeground(buildNotification(fullScreen = showScreen || locked, snoozeMin = s.snoozeMin))
+                acquireWakeLock()
+                startAsForeground(
+                    buildNotification(fullScreen = (locked || showScreen) && fsiAllowed, snoozeMin = s.snoozeMin)
+                )
                 if (showScreen) startActivity(ringIntent())
                 AlarmPlayer.start(this, s)
 
@@ -70,7 +77,8 @@ class AlarmService : Service() {
                 if (s.testMode) {
                     Toast.makeText(
                         this,
-                        "TEST: поверх=$overlayOk, экран заблокирован=$locked, режим=${if (s.alwaysOverlay) "всегда поверх" else "только уведомление"}",
+                        "TEST: поверх=$overlayOk, заблокирован=$locked, FSI=$fsiAllowed, " +
+                            "режим=${if (s.alwaysOverlay) "всегда" else "уведомление"}",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -86,6 +94,23 @@ class AlarmService : Service() {
         return !pm.isInteractive || km.isKeyguardLocked
     }
 
+    /** Android 14+ может отключить полноэкранные уведомления. До 14 — всегда разрешено. */
+    private fun fullScreenAllowed(): Boolean =
+        Build.VERSION.SDK_INT < 34 || getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+    /** Не даёт процессу уснуть во время звонка, даже если экран выключен. */
+    private fun acquireWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AlarmM3:ring")
+            .apply { acquire(WAKE_LOCK_MS) }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+    }
+
     private fun ringIntent(): Intent =
         Intent(this, AlarmRingActivity::class.java)
             .putExtra(EXTRA_ID, alarmId)
@@ -95,6 +120,7 @@ class AlarmService : Service() {
     private fun stopRinging() {
         handler.removeCallbacks(autoStop)
         AlarmPlayer.stop()
+        releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -132,6 +158,7 @@ class AlarmService : Service() {
             .setContentText(if (fullScreen) "Будильник звонит" else "Будильник · нажмите, чтобы открыть")
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setContentIntent(openScreen)
             .addAction(0, "Отложить $snoozeMin мин", snooze)
@@ -143,6 +170,7 @@ class AlarmService : Service() {
     override fun onDestroy() {
         handler.removeCallbacks(autoStop)
         AlarmPlayer.stop()
+        releaseWakeLock()
         super.onDestroy()
     }
 
@@ -154,5 +182,6 @@ class AlarmService : Service() {
         const val EXTRA_MINUTES = "minutes"
         const val CHANNEL_ID = "alarm_ring"
         const val NOTIF_ID = 1001
+        private const val WAKE_LOCK_MS = 10 * 60_000L
     }
 }
