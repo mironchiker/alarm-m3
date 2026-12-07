@@ -45,6 +45,7 @@ fun SettingsScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var journal by remember { mutableStateOf(RingLog.read(ctx)) }
+    var report by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
@@ -166,6 +167,11 @@ fun SettingsScreen(
                 }
 
                 SectionTitle("Диагностика")
+                Button(
+                    onClick = { report = RingLog.fullReport(ctx) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Полный отчёт (для копирования)") }
+
                 Text("Состояние телефона сейчас", style = MaterialTheme.typography.labelLarge)
                 Text(
                     RingLog.deviceState(ctx),
@@ -183,7 +189,10 @@ fun SettingsScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { journal = RingLog.read(ctx) }) { Text("Обновить") }
-                    OutlinedButton(onClick = { clipboard.setText(AnnotatedString(journal)) }) { Text("Скопировать") }
+                    OutlinedButton(onClick = {
+                        clipboard.setText(AnnotatedString(RingLog.read(ctx)))
+                        Toast.makeText(ctx, "Журнал скопирован", Toast.LENGTH_SHORT).show()
+                    }) { Text("Скопировать") }
                     OutlinedButton(onClick = {
                         RingLog.clear(ctx)
                         journal = RingLog.read(ctx)
@@ -217,6 +226,25 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(32.dp))
         }
+    }
+
+    report?.let { text ->
+        AlertDialog(
+            onDismissRequest = { report = null },
+            title = { Text("Полный отчёт") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(text))
+                    Toast.makeText(ctx, "Отчёт скопирован", Toast.LENGTH_SHORT).show()
+                }) { Text("Скопировать") }
+            },
+            dismissButton = { TextButton(onClick = { report = null }) { Text("Закрыть") } }
+        )
     }
 
     if (confirmDelete) {
