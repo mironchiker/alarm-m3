@@ -27,6 +27,9 @@ object CrashLog {
         prefs(ctx).edit().putString(KEY, sw.toString()).commit()
     }
 
+    /** Возвращает сохранённую ошибку, не удаляя её. */
+    fun peek(ctx: Context): String? = prefs(ctx).getString(KEY, null)
+
     /** Возвращает сохранённую ошибку и удаляет её из хранилища. */
     fun takeLast(ctx: Context): String? {
         val p = prefs(ctx)
