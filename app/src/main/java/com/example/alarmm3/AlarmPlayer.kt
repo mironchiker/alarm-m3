@@ -30,12 +30,14 @@ object AlarmPlayer {
             Sounds.prepare(ctx, mp, s)
             mp.prepare()
         } catch (e: Exception) {
+            RingLog.add(ctx, "звук НЕ запустился (${s.soundId}): ${e.javaClass.simpleName} ${e.message}")
             mp.release()
             return
         }
         player = mp
         rampVolume(mp, s.volume, s.fadeSec)
         mp.start()
+        RingLog.add(ctx, "звук запущен: ${s.soundId}, громкость ${(s.volume * 100).toInt()}%, нарастание ${s.fadeSec} с")
         if (withVibration && s.vibrate) startVibration(ctx)
     }
 
