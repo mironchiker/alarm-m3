@@ -142,7 +142,7 @@ fun SettingsScreen(
 
             SectionTitle("О приложении")
             Text(
-                "Будильник M3 · версия 1.1 (2)",
+                "Будильник · версия 1.1 (2)",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.clickable {
