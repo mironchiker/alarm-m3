@@ -13,7 +13,10 @@ class AlarmReceiver : BroadcastReceiver() {
         val snooze = intent.getBooleanExtra(EXTRA_SNOOZE, false)
         RingLog.add(context, "сигнал id=$id ${if (snooze) "(отложенный)" else ""} ${RingLog.deviceState(context)}")
 
-        if (!snooze) {
+        if (snooze) {
+            // Отложенный звонок сработал: убираем его из списка отложенных
+            SnoozeStore.remove(context, id)
+        } else {
             val alarms = AlarmStore.load(context)
             val alarm = alarms.find { it.id == id }
             if (alarm == null || !alarm.enabled) {
