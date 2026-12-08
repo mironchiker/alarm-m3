@@ -10,6 +10,7 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings as SystemSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.delay
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -81,6 +83,14 @@ private fun shiftTime(a: Alarm, minutes: Int): Alarm {
 }
 
 fun canDrawOverlays(ctx: Context): Boolean = SystemSettings.canDrawOverlays(ctx)
+
+/** Есть ли у приложения исключение из оптимизации батареи. */
+fun isBatteryUnrestricted(ctx: Context): Boolean =
+    ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+
+/** Системный диалог «Разрешить работать без ограничений батареи». */
+fun batteryRequestIntent(ctx: Context): Intent =
+    Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
 
 /** Открывает экран выдачи разрешения «Поверх других приложений» для этого приложения. */
 fun openOverlaySettings(ctx: Context) {
@@ -130,26 +140,48 @@ fun AlarmApp() {
     val ctx = LocalContext.current
     var settings by remember { mutableStateOf(AppSettingsStore.load(ctx)) }
     var overlayOk by remember { mutableStateOf(canDrawOverlays(ctx)) }
+    var batteryOk by remember { mutableStateOf(isBatteryUnrestricted(ctx)) }
     var onSettings by remember { mutableStateOf(false) }
     var showSound by remember { mutableStateOf(false) }
     var showOverlayDialog by remember { mutableStateOf(false) }
+
+    val batteryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { batteryOk = isBatteryUnrestricted(ctx) }
 
     fun changeSettings(new: AppSettings) {
         settings = new
         AppSettingsStore.save(ctx, new)
     }
 
-    // Проверяем разрешение при каждом возврате в приложение
+    // Проверяем разрешения при каждом возврате в приложение
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) overlayOk = canDrawOverlays(ctx)
+            if (event == Lifecycle.Event.ON_RESUME) {
+                overlayOk = canDrawOverlays(ctx)
+                batteryOk = isBatteryUnrestricted(ctx)
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(Unit) {
         if (!overlayOk) showOverlayDialog = true
+    }
+
+    // Системный запрос «работать без ограничений батареи» — один раз, после первого запуска
+    LaunchedEffect(Unit) {
+        val flags = ctx.getSharedPreferences("flags", Context.MODE_PRIVATE)
+        if (!isBatteryUnrestricted(ctx) && !flags.getBoolean("batteryAsked", false)) {
+            delay(1500) // чтобы не наложить на другие диалоги
+            flags.edit().putBoolean("batteryAsked", true).apply()
+            try {
+                batteryLauncher.launch(batteryRequestIntent(ctx))
+            } catch (e: ActivityNotFoundException) {
+                RingLog.add(ctx, "запрос батареи недоступен: ${e.message}")
+            }
+        }
     }
 
     AlarmTheme(settings) {
