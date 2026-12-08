@@ -116,16 +116,27 @@ class AlarmService : Service() {
     private fun fullScreenAllowed(): Boolean =
         Build.VERSION.SDK_INT < 34 || getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
 
-    /** Не даёт процессу уснуть во время звонка, даже если экран выключен. */
+    /**
+     * Не даёт процессу уснуть во время звонка. Если wake lock недоступен,
+     * звонок всё равно должен звучать, поэтому ошибку только логируем.
+     */
     private fun acquireWakeLock() {
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wakeLock = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AlarmM3:ring")
-            .apply { acquire(WAKE_LOCK_MS) }
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AlarmM3:ring")
+                .apply { acquire(WAKE_LOCK_MS) }
+        } catch (e: Exception) {
+            RingLog.add(this, "wake lock не получен: ${e.javaClass.simpleName} ${e.message}")
+        }
     }
 
     private fun releaseWakeLock() {
-        wakeLock?.let { if (it.isHeld) it.release() }
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (e: Exception) {
+            // ignore
+        }
         wakeLock = null
     }
 
