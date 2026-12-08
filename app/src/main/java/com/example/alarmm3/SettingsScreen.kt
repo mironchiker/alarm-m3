@@ -162,8 +162,10 @@ fun SettingsScreen(
                     checked = settings.testMode,
                     onChecked = { onChange(settings.copy(testMode = it)) }
                 )
-                Button(onClick = onTestRing, modifier = Modifier.fillMaxWidth()) {
-                    Text("Проверить полный экран")
+                if (settings.testMode) {
+                    Button(onClick = onTestRing, modifier = Modifier.fillMaxWidth()) {
+                        Text("Проверить полный экран")
+                    }
                 }
 
                 SectionTitle("Диагностика")
@@ -179,14 +181,12 @@ fun SettingsScreen(
                     fontFamily = FontFamily.Monospace
                 )
                 Text("Журнал звонков", style = MaterialTheme.typography.labelLarge)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 260.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    Text(journal, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                }
+                Text(
+                    journal,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { journal = RingLog.read(ctx) }) { Text("Обновить") }
                     OutlinedButton(onClick = {
