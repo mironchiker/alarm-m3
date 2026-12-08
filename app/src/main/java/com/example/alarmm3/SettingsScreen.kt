@@ -187,7 +187,10 @@ fun SettingsScreen(
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedButton(onClick = { journal = RingLog.read(ctx) }) { Text("Обновить") }
                     OutlinedButton(onClick = {
                         clipboard.setText(AnnotatedString(RingLog.read(ctx)))
