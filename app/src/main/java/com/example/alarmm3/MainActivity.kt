@@ -456,6 +456,21 @@ fun AlarmCard(
     }
 }
 
+/** Чип-переключатель, выбранное состояние окрашивается основным цветом темы. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PresetChip(selected: Boolean, label: String, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+        )
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AlarmEditorSheet(
@@ -531,22 +546,22 @@ fun AlarmEditorSheet(
 
             Text("Повтор", style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                AssistChip(
-                    onClick = { draft = draft.copy(days = emptySet(), oneShot = false) },
-                    label = { Text("Каждый день") }
-                )
-                AssistChip(
-                    onClick = { draft = draft.copy(days = WORKDAYS, oneShot = false) },
-                    label = { Text("Будни") }
-                )
-                AssistChip(
-                    onClick = { draft = draft.copy(days = WEEKEND, oneShot = false) },
-                    label = { Text("Выходные") }
-                )
-                AssistChip(
-                    onClick = { draft = draft.copy(oneShot = true) },
-                    label = { Text("Один раз") }
-                )
+                PresetChip(
+                    selected = !draft.oneShot && draft.days.isEmpty(),
+                    label = "Каждый день"
+                ) { draft = draft.copy(days = emptySet(), oneShot = false) }
+                PresetChip(
+                    selected = !draft.oneShot && draft.days == WORKDAYS,
+                    label = "Будни"
+                ) { draft = draft.copy(days = WORKDAYS, oneShot = false) }
+                PresetChip(
+                    selected = !draft.oneShot && draft.days == WEEKEND,
+                    label = "Выходные"
+                ) { draft = draft.copy(days = WEEKEND, oneShot = false) }
+                PresetChip(
+                    selected = draft.oneShot,
+                    label = "Один раз"
+                ) { draft = draft.copy(oneShot = true) }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 WEEK.forEach { (day, name) ->
