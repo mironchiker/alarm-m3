@@ -286,7 +286,10 @@ fun AlarmScreen(
                     title = { Text("Будильник", fontWeight = FontWeight.SemiBold) },
                     actions = {
                         TextButton(onClick = onOpenSound) { Text("Звук") }
-                        TextButton(onClick = { safe { AlarmPlayer.preview(ctx, settings) } }) { Text("Тест") }
+                        // Кнопка проверки звука — только в режиме Test mode
+                        if (settings.testMode) {
+                            TextButton(onClick = { safe { AlarmPlayer.preview(ctx, settings) } }) { Text("Тест") }
+                        }
                         TextButton(onClick = onOpenSettings) { Text("Настройки") }
                     },
                     scrollBehavior = scrollBehavior
