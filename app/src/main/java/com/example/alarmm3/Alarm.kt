@@ -88,20 +88,30 @@ object AlarmScheduler {
         alarmManager(ctx).cancel(firePendingIntent(ctx, a))
     }
 
-    /** Повторно позвонить через [minutes] минут. */
+    /** Повторно позвонить через [minutes] минут. Запоминаем в списке отложенных. */
     fun snooze(ctx: Context, id: Int, label: String, minutes: Int = 5) {
+        val trigger = System.currentTimeMillis() + minutes * 60_000L
+        SnoozeStore.add(ctx, Snoozed(id, label, trigger))
+        alarmManager(ctx).setAlarmClock(
+            AlarmManager.AlarmClockInfo(trigger, showIntent(ctx, id)),
+            snoozePendingIntent(ctx, id, label)
+        )
+    }
+
+    /** Отменить отложенный звонок. */
+    fun cancelSnooze(ctx: Context, id: Int, label: String) {
+        alarmManager(ctx).cancel(snoozePendingIntent(ctx, id, label))
+        SnoozeStore.remove(ctx, id)
+    }
+
+    private fun snoozePendingIntent(ctx: Context, id: Int, label: String): PendingIntent {
         val intent = Intent(ctx, AlarmReceiver::class.java)
             .putExtra(AlarmService.EXTRA_ID, id)
             .putExtra(AlarmService.EXTRA_LABEL, label)
             .putExtra(AlarmReceiver.EXTRA_SNOOZE, true)
-        val pi = PendingIntent.getBroadcast(
+        return PendingIntent.getBroadcast(
             ctx, SNOOZE_BASE + id, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val trigger = System.currentTimeMillis() + minutes * 60_000L
-        alarmManager(ctx).setAlarmClock(
-            AlarmManager.AlarmClockInfo(trigger, showIntent(ctx, id)),
-            pi
         )
     }
 
