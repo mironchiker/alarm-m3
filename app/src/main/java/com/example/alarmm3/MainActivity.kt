@@ -24,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -108,6 +110,7 @@ fun startRinging(ctx: Context, id: Int, label: String) {
 fun deleteAllAlarms(ctx: Context) {
     AlarmStore.load(ctx).forEach { AlarmScheduler.cancel(ctx, it) }
     AlarmStore.save(ctx, emptyList())
+    SnoozeStore.save(ctx, emptyList())
 }
 
 @Composable
@@ -215,14 +218,20 @@ fun AlarmScreen(
 ) {
     val ctx = LocalContext.current
     var alarms by remember { mutableStateOf(sortedAlarms(AlarmStore.load(ctx))) }
+    var snoozed by remember { mutableStateOf(SnoozeStore.load(ctx)) }
+    var showSnoozed by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Alarm?>(null) }
     var crash by remember { mutableStateOf(CrashLog.takeLast(ctx)) }
 
-    // При возврате в приложение перечитываем список (одноразовые таймеры могли выключиться)
+    // При возврате в приложение перечитываем списки (одноразовые таймеры и отложенные могли измениться)
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) alarms = sortedAlarms(AlarmStore.load(ctx))
+            if (event == Lifecycle.Event.ON_RESUME) {
+                alarms = sortedAlarms(AlarmStore.load(ctx))
+                snoozed = SnoozeStore.load(ctx)
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -285,12 +294,37 @@ fun AlarmScreen(
                 LargeTopAppBar(
                     title = { Text("Будильник", fontWeight = FontWeight.SemiBold) },
                     actions = {
-                        TextButton(onClick = onOpenSound) { Text("Звук") }
-                        // Кнопка проверки звука — только в режиме Test mode
-                        if (settings.testMode) {
-                            TextButton(onClick = { safe { AlarmPlayer.preview(ctx, settings) } }) { Text("Тест") }
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "Меню")
+                            }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Звук") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenSound()
+                                    }
+                                )
+                                // Кнопка проверки звука — только в режиме Test mode
+                                if (settings.testMode) {
+                                    DropdownMenuItem(
+                                        text = { Text("Тест") },
+                                        onClick = {
+                                            menuOpen = false
+                                            safe { AlarmPlayer.preview(ctx, settings) }
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Настройки") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenSettings()
+                                    }
+                                )
+                            }
                         }
-                        TextButton(onClick = onOpenSettings) { Text("Настройки") }
                     },
                     scrollBehavior = scrollBehavior
                 )
@@ -315,7 +349,22 @@ fun AlarmScreen(
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Быстрый таймер", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Быстрый таймер",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = {
+                            snoozed = SnoozeStore.load(ctx)
+                            showSnoozed = true
+                        }) {
+                            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Отложенные будильники")
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(5, 10, 30).forEach { min ->
                             AssistChip(onClick = { quickTimer(min) }, label = { Text("$min мин") })
@@ -355,6 +404,26 @@ fun AlarmScreen(
         }
     }
 
+    if (showSnoozed) {
+        SnoozedSheet(
+            items = snoozed.filter { it.fireAt > System.currentTimeMillis() },
+            onRingNow = { s ->
+                safe {
+                    AlarmScheduler.cancelSnooze(ctx, s.id, s.label)
+                    startRinging(ctx, s.id, s.label)
+                    snoozed = SnoozeStore.load(ctx)
+                }
+            },
+            onCancel = { s ->
+                safe {
+                    AlarmScheduler.cancelSnooze(ctx, s.id, s.label)
+                    snoozed = SnoozeStore.load(ctx)
+                }
+            },
+            onDismiss = { showSnoozed = false }
+        )
+    }
+
     editing?.let { draft ->
         AlarmEditorSheet(
             alarm = draft,
@@ -389,6 +458,57 @@ fun AlarmScreen(
                 TextButton(onClick = { crash = null }) { Text("Закрыть") }
             }
         )
+    }
+}
+
+/** Список отложенных будильников: можно сразу позвонить или отменить. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SnoozedSheet(
+    items: List<Snoozed>,
+    onRingNow: (Snoozed) -> Unit,
+    onCancel: (Snoozed) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Отложенные будильники", style = MaterialTheme.typography.titleLarge)
+            if (items.isEmpty()) {
+                Text(
+                    "Нет отложенных будильников",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                items.forEach { s ->
+                    val c = Calendar.getInstance().apply { timeInMillis = s.fireAt }
+                    val minsLeft = ((s.fireAt - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
+                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(s.label, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Позвонит в ${timeText(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))} · через $minsLeft мин",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AssistChip(onClick = { onRingNow(s) }, label = { Text("Звонить сейчас") })
+                                AssistChip(onClick = { onCancel(s) }, label = { Text("Отменить") })
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
