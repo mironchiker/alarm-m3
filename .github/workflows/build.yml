@@ -34,7 +34,7 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Prepare APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk AlarmM3.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Budilnik.apk
 
       - name: Remove old builds
         env:
@@ -55,7 +55,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Будильник M3 · последняя сборка (№${{ github.run_number }})
+          name: Будильник · последняя сборка (№${{ github.run_number }})
           body: "Сборка №${{ github.run_number }}. Предыдущие сборки удаляются автоматически."
-          files: AlarmM3.apk
+          files: Budilnik.apk
           make_latest: true
